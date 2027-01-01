@@ -24,44 +24,54 @@
         </section>
     </NotAuthorized>
     <Authorized>
-        <MudStack Row="true" AlignItems="AlignItems.Center" Justify="Justify.SpaceBetween" Class="mb-4">
+        <MudStack Row="true" AlignItems="AlignItems.Center" Justify="Justify.SpaceBetween" Class="mb-4" Wrap="Wrap.Wrap">
             <MudText Typo="Typo.h4">Mine begivenheder</MudText>
             <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Add"
                        OnClick="CreateAsync">Ny begivenhed</MudButton>
         </MudStack>
 
-        @if (_events is null)
+        @if (!HasReadContent || _events is null)
         {
-            <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
-        }
-        else if (_events.Count == 0)
-        {
-            <EmptyState Image="img/empty-events.webp" Title="Ingen ture endnu">
-                Opret en ny, eller brug invitationslinket fra den, der har oprettet jeres.
-            </EmptyState>
+            <PageReadFeedback State="ReadState" OnRetry="ReloadAsync" />
         }
         else
         {
-            <MudGrid>
-                @foreach (var e in _events)
-                {
-                    <MudItem xs="12" sm="6" md="4">
-                        <MudCard Elevation="2">
-                            <MudCardContent>
-                                <MudText Typo="Typo.h6">@e.Name</MudText>
-                                <MudText Typo="Typo.body2" Color="Color.Secondary">
-                                    @(e.MyHouseholdName ?? (e.IsAdmin ? "Administrator" : ""))
-                                </MudText>
-                                <MudText Typo="Typo.h5" Class="mt-2">@Format.Money(e.Total)</MudText>
-                                <StatusChip Status="e.Status" Size="Size.Small" />
-                            </MudCardContent>
-                            <MudCardActions>
-                                <MudButton Href="@($"events/{e.Id}")" Color="Color.Primary">Åbn</MudButton>
-                            </MudCardActions>
-                        </MudCard>
-                    </MudItem>
-                }
-            </MudGrid>
+            @if (ReadState != PageReadState.Ready)
+            {
+                <PageReadFeedback State="ReadState" OnRetry="ReloadAsync" />
+            }
+            @if (_events.Count == 0)
+            {
+                <EmptyState Image="img/empty-events.webp" Title="Ingen ture endnu">
+                    Opret en ny, eller brug invitationslinket fra den, der har oprettet jeres.
+                </EmptyState>
+            }
+            else
+            {
+                <MudGrid>
+                    @foreach (var e in _events)
+                    {
+                        <MudItem xs="12" sm="6" md="4">
+                            @* The whole card is the link, so it is easy to hit on a phone. *@
+                            <a href="@($"events/{e.Id}")" class="fe-card-link">
+                                <MudCard Elevation="2">
+                                    <MudCardContent Class="d-flex align-center gap-2">
+                                        <div class="flex-grow-1">
+                                            <MudText Typo="Typo.h6">@e.Name</MudText>
+                                            <MudText Typo="Typo.body2" Color="Color.Secondary">
+                                                @(e.MyHouseholdName ?? (e.IsAdmin ? "Administrator" : ""))
+                                            </MudText>
+                                            <MudText Typo="Typo.h5" Class="mt-2">@Format.Money(e.Total)</MudText>
+                                            <StatusChip Status="e.Status" Size="Size.Small" />
+                                        </div>
+                                        <MudIcon Icon="@Icons.Material.Filled.ChevronRight" Color="Color.Primary" />
+                                    </MudCardContent>
+                                </MudCard>
+                            </a>
+                        </MudItem>
+                    }
+                </MudGrid>
+            }
         }
     </Authorized>
 </AuthorizeView>
@@ -77,9 +87,11 @@
         var state = await AuthState;
         if (state.User.Identity?.IsAuthenticated == true)
         {
-            _events = await LoadAsync(() => Events.ListMineAsync()) ?? [];
+            await ReloadAsync();
         }
     }
+
+    private Task ReloadAsync() => LoadPageAsync(() => Events.ListMineAsync(), events => _events = events);
 
     private async Task CreateAsync()
     {

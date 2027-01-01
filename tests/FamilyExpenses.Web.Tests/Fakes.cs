@@ -20,10 +20,21 @@ internal sealed class EmptyUserDirectory : IUserDirectory
 /// <summary>A database with no events, for rendering pages in their empty state.</summary>
 internal sealed class EmptyUnitOfWorkFactory : IUnitOfWorkFactory
 {
-    public IUnitOfWork Create() => new EmptyUnitOfWork();
+    private readonly Func<int, Exception?>? _failRead;
+    private int _readCount;
+
+    public EmptyUnitOfWorkFactory(Func<int, Exception?>? failRead = null) => _failRead = failRead;
+
+    public int ReadCount => _readCount;
+
+    public IUnitOfWork Create() => new EmptyUnitOfWork(this);
 
     private sealed class EmptyUnitOfWork : IUnitOfWork, IExpenseEventRepository, IEventMemberRepository, IInvitationRepository, IExpensePictureRepository
     {
+        private readonly EmptyUnitOfWorkFactory _owner;
+
+        public EmptyUnitOfWork(EmptyUnitOfWorkFactory owner) => _owner = owner;
+
         public IExpenseEventRepository Events => this;
 
         public IEventMemberRepository Members => this;
@@ -39,8 +50,16 @@ internal sealed class EmptyUnitOfWorkFactory : IUnitOfWorkFactory
         Task<ExpenseEvent?> IExpenseEventRepository.GetAsync(Guid id, CancellationToken cancellationToken) =>
             Task.FromResult<ExpenseEvent?>(null);
 
-        Task<IReadOnlyList<ExpenseEvent>> IExpenseEventRepository.ListForUserAsync(string userId, CancellationToken cancellationToken) =>
-            Task.FromResult<IReadOnlyList<ExpenseEvent>>([]);
+        Task<IReadOnlyList<ExpenseEvent>> IExpenseEventRepository.ListForUserAsync(string userId, CancellationToken cancellationToken)
+        {
+            var read = Interlocked.Increment(ref _owner._readCount);
+            if (_owner._failRead?.Invoke(read) is { } failure)
+            {
+                throw failure;
+            }
+
+            return Task.FromResult<IReadOnlyList<ExpenseEvent>>([]);
+        }
 
         void IExpenseEventRepository.Add(ExpenseEvent expenseEvent)
         {
@@ -91,5 +110,28 @@ internal sealed class EmptyUnitOfWorkFactory : IUnitOfWorkFactory
         }
 
         Task IExpensePictureRepository.DeleteAsync(Guid pictureId, CancellationToken cancellationToken) => Task.CompletedTask;
+
+        void IExpensePictureRepository.AddPending(PendingPictureOperation operation)
+        {
+        }
+
+        Task<PendingPictureOperation?> IExpensePictureRepository.GetPendingAsync(Guid id, CancellationToken cancellationToken) =>
+            Task.FromResult<PendingPictureOperation?>(null);
+
+        Task<IReadOnlyList<PendingPictureOperation>> IExpensePictureRepository.ListPendingAsync(
+            Guid eventId,
+            string createdByUserId,
+            CancellationToken cancellationToken) =>
+            Task.FromResult<IReadOnlyList<PendingPictureOperation>>([]);
+
+        void IExpensePictureRepository.RemovePending(Guid id)
+        {
+        }
+
+        Task<int> IExpensePictureRepository.DeletePendingAsync(
+            Guid eventId,
+            Guid expenseId,
+            string createdByUserId,
+            CancellationToken cancellationToken) => Task.FromResult(0);
     }
 }

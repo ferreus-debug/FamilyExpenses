@@ -5,12 +5,16 @@
 
 <PageTitle>Husstande · @(Details?.Name)</PageTitle>
 
-@if (Details is null)
+@if (!HasReadContent || Details is null)
 {
-    <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
+    <PageReadFeedback State="ReadState" OnRetry="ReloadAsync" />
 }
 else
 {
+    @if (ReadState != PageReadState.Ready)
+    {
+        <PageReadFeedback State="ReadState" OnRetry="ReloadAsync" />
+    }
     <MudText Typo="Typo.h4" Class="mb-2">@Details.Name</MudText>
     <EventTabs EventId="EventId" Active="households" IsAdmin="Details.IsAdmin" />
 

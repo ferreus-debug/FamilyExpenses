@@ -24,3 +24,15 @@ public sealed record ExpenseDto(
     string CreatedByName,
     bool CanEdit,
     IReadOnlyList<Guid> PictureIds);
+
+public sealed record NewPictureData(byte[] Image, byte[] Thumbnail);
+
+/// <summary>Attachment work stored with an expense change and processed later, one idempotent operation at a time.</summary>
+public sealed record ExpenseAttachmentChanges(
+    IReadOnlyCollection<Guid> RemovedPictureIds,
+    IReadOnlyCollection<NewPictureData> NewPictures)
+{
+    public static ExpenseAttachmentChanges Empty { get; } = new([], []);
+}
+
+public sealed record PendingPictureBatchDto(Guid EventId, Guid ExpenseId, string Description, int Remaining);

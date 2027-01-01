@@ -79,8 +79,29 @@ public sealed class SettlementService(
                 t.ToHouseholdId,
                 t.ToName,
                 t.Amount.Amount,
-                expenseEvent.IsSettled && EventAccess.CanHandlePayment(member, t.FromHouseholdId, t.ToHouseholdId)))],
+                expenseEvent.IsSettled && EventAccess.CanHandlePayment(member, t.FromHouseholdId, t.ToHouseholdId))
+            { SettlementRevision = expenseEvent.SettlementRevision })],
             payments);
+    }
+
+    /// <summary>Confirms a displayed suggestion once. A stale suggestion must be refreshed, never replayed.</summary>
+    public async Task<bool> ConfirmTransferAsync(Guid eventId, TransferDto suggestion, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(suggestion);
+        await using var uow = uowFactory.Create();
+        var (expenseEvent, member) = await uow.LoadForMemberAsync(currentUser, eventId, cancellationToken);
+        EventAccess.RequirePaymentAccess(member, suggestion.FromHouseholdId, suggestion.ToHouseholdId);
+        if (!expenseEvent.IsSettled || expenseEvent.SettlementRevision != suggestion.SettlementRevision
+            || !expenseEvent.CalculateSettlement().Transfers.Any(t => t.FromHouseholdId == suggestion.FromHouseholdId
+                && t.ToHouseholdId == suggestion.ToHouseholdId && t.Amount.Amount == suggestion.Amount))
+        {
+            return false;
+        }
+
+        expenseEvent.RecordPayment(suggestion.FromHouseholdId, suggestion.ToHouseholdId, new Money(suggestion.Amount),
+            DateOnly.FromDateTime(time.GetLocalNow().DateTime), member.UserId, time.GetUtcNow());
+        await uow.SaveChangesAsync(cancellationToken);
+        return true;
     }
 
     /// <summary>Registers that one household has paid another, e.g. a suggested transfer.</summary>

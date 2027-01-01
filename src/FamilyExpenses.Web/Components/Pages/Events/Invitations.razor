@@ -5,12 +5,16 @@
 
 <PageTitle>Invitationer · @(Details?.Name)</PageTitle>
 
-@if (Details is null)
+@if (!HasReadContent || Details is null)
 {
-    <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
+    <PageReadFeedback State="ReadState" OnRetry="ReloadAsync" />
 }
 else
 {
+    @if (ReadState != PageReadState.Ready)
+    {
+        <PageReadFeedback State="ReadState" OnRetry="ReloadAsync" />
+    }
     <MudText Typo="Typo.h4" Class="mb-2">@Details.Name</MudText>
     <EventTabs EventId="EventId" Active="invitations" IsAdmin="Details.IsAdmin" />
 
@@ -77,14 +81,9 @@ else
 @code {
     private IReadOnlyList<InvitationDto>? _invitations;
 
-    protected override async Task ReloadAsync()
-    {
-        await base.ReloadAsync();
-        if (Details?.IsAdmin == true)
-        {
-            _invitations = await LoadAsync(() => InvitationService.ListAsync(EventId)) ?? [];
-        }
-    }
+    protected override Task ReloadAsync() => LoadEventPageAsync(
+        details => details.IsAdmin ? InvitationService.ListAsync(details.Id) : Task.FromResult<IReadOnlyList<InvitationDto>>([]),
+        invitations => _invitations = invitations);
 
     private async Task CreateAsync(HouseholdDto household)
     {

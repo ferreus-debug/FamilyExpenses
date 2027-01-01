@@ -77,6 +77,7 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options)
     {
         ExpenseEvent expenseEvent => expenseEvent.Id,
         Household or Expense or Payment or HouseholdApproval => ShadowEventId(entry),
+        EventMember or Invitation or ExpensePicture or PendingExpensePicture => EntityEventId(entry),
         Participant participant => ChangeTracker.Entries<Household>()
             .Where(h => h.Entity.Id == participant.HouseholdId)
             .Select(ShadowEventId)
@@ -89,4 +90,13 @@ public sealed class AppDbContext(DbContextOptions<AppDbContext> options)
         var eventId = entry.Property("EventId");
         return (Guid)(entry.State == EntityState.Added ? eventId.CurrentValue : eventId.OriginalValue)!;
     }
+
+    private static Guid EntityEventId(EntityEntry entry) => entry.Entity switch
+    {
+        EventMember member => member.EventId,
+        Invitation invitation => invitation.EventId,
+        ExpensePicture picture => picture.EventId,
+        PendingExpensePicture pending => pending.EventId,
+        _ => throw new InvalidOperationException("Unsupported event-owned entity."),
+    };
 }

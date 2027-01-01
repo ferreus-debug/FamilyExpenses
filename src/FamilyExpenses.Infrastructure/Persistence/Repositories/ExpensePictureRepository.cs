@@ -39,6 +39,70 @@ internal sealed class ExpensePictureRepository(AppDbContext db) : IExpensePictur
 
     public void Add(ExpensePicture picture) => db.ExpensePictures.Add(picture);
 
-    public Task DeleteAsync(Guid pictureId, CancellationToken cancellationToken = default) =>
-        db.ExpensePictures.Where(p => p.Id == pictureId).ExecuteDeleteAsync(cancellationToken);
+    public async Task DeleteAsync(Guid pictureId, CancellationToken cancellationToken = default)
+    {
+        var picture = await db.ExpensePictures.FirstOrDefaultAsync(p => p.Id == pictureId, cancellationToken);
+        if (picture is not null)
+        {
+            db.ExpensePictures.Remove(picture);
+        }
+    }
+
+    public void AddPending(PendingPictureOperation operation)
+    {
+        ArgumentNullException.ThrowIfNull(operation);
+        db.Set<PendingExpensePicture>().Add(new PendingExpensePicture
+        {
+            Id = operation.Id,
+            EventId = operation.EventId,
+            ExpenseId = operation.ExpenseId,
+            CreatedByUserId = operation.CreatedByUserId,
+            Kind = operation.Kind,
+            PictureId = operation.PictureId,
+            Image = operation.Image,
+            Thumbnail = operation.Thumbnail,
+            CreatedAt = operation.CreatedAt,
+        });
+    }
+
+    public async Task<PendingPictureOperation?> GetPendingAsync(Guid id, CancellationToken cancellationToken = default)
+    {
+        var row = await db.Set<PendingExpensePicture>().AsNoTracking()
+            .SingleOrDefaultAsync(p => p.Id == id, cancellationToken);
+        return row is null ? null : ToOperation(row);
+    }
+
+    public async Task<IReadOnlyList<PendingPictureOperation>> ListPendingAsync(
+        Guid eventId,
+        string createdByUserId,
+        CancellationToken cancellationToken = default)
+    {
+        var rows = await db.Set<PendingExpensePicture>().AsNoTracking()
+            .Where(p => p.EventId == eventId && p.CreatedByUserId == createdByUserId)
+            .ToListAsync(cancellationToken);
+        return [.. rows.OrderBy(p => p.CreatedAt).ThenBy(p => p.Id).Select(ToOperation)];
+    }
+
+    public void RemovePending(Guid id) =>
+        db.Set<PendingExpensePicture>().Remove(new PendingExpensePicture { Id = id });
+
+    public Task<int> DeletePendingAsync(
+        Guid eventId,
+        Guid expenseId,
+        string createdByUserId,
+        CancellationToken cancellationToken = default) =>
+        db.Set<PendingExpensePicture>()
+            .Where(p => p.EventId == eventId && p.ExpenseId == expenseId && p.CreatedByUserId == createdByUserId)
+            .ExecuteDeleteAsync(cancellationToken);
+
+    private static PendingPictureOperation ToOperation(PendingExpensePicture row) => new(
+        row.Id,
+        row.EventId,
+        row.ExpenseId,
+        row.CreatedByUserId,
+        row.Kind,
+        row.PictureId,
+        row.Image,
+        row.Thumbnail,
+        row.CreatedAt);
 }

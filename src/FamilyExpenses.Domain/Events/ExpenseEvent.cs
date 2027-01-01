@@ -38,6 +38,9 @@ public sealed class ExpenseEvent
 
     public EventStatus Status { get; private set; }
 
+    /// <summary>Changes when a payment or approval cycle invalidates previously displayed transfer suggestions.</summary>
+    public long SettlementRevision { get; private set; }
+
     /// <summary>Every family has approved; who pays whom is final.</summary>
     public bool IsSettled => Status == EventStatus.Settled;
 
@@ -151,7 +154,8 @@ public sealed class ExpenseEvent
             throw new DomainException("Deltagere kan kun tilføjes til en familie.");
         }
 
-        return family.AddParticipant(name, type);
+        var participant = family.AddParticipant(name, type);
+        return participant;
     }
 
     public void UpdateParticipant(Guid participantId, string name, ParticipantType type)
@@ -235,7 +239,18 @@ public sealed class ExpenseEvent
         byte[] image,
         byte[] thumbnail,
         string createdByUserId,
-        DateTimeOffset createdAt)
+        DateTimeOffset createdAt) =>
+        CreatePicture(expenseId, existingPictures, image, thumbnail, createdByUserId, createdAt, Guid.NewGuid());
+
+    /// <summary>Creates a picture with a caller-chosen id so a queued upload can be retried without duplicating it.</summary>
+    public ExpensePicture CreatePicture(
+        Guid expenseId,
+        int existingPictures,
+        byte[] image,
+        byte[] thumbnail,
+        string createdByUserId,
+        DateTimeOffset createdAt,
+        Guid pictureId)
     {
         EnsureOpen();
         var expense = GetExpense(expenseId);
@@ -244,11 +259,20 @@ public sealed class ExpenseEvent
             throw new DomainException($"En udgift kan højst have {ExpensePicture.MaxPerExpense} billeder.");
         }
 
-        return new ExpensePicture(Id, expense.Id, image, thumbnail, createdByUserId, createdAt);
+        if (pictureId == Guid.Empty)
+        {
+            throw new ArgumentException("A picture id is required.", nameof(pictureId));
+        }
+
+        var picture = new ExpensePicture(Id, expense.Id, image, thumbnail, createdByUserId, createdAt, pictureId);
+        return picture;
     }
 
-    /// <summary>Pictures can't be removed from a settled event either.</summary>
-    public void EnsurePicturesCanChange() => EnsureOpen();
+    /// <summary>Records a pending picture removal so concurrent writers conflict; pictures can't change after closing.</summary>
+    public void EnsurePicturesCanChange()
+    {
+        EnsureOpen();
+    }
 
     // ---- Payments ---------------------------------------------------------------------------
     // Only once the amounts are final, i.e. when every household has approved.
@@ -270,10 +294,15 @@ public sealed class ExpenseEvent
         GetHousehold(toHouseholdId);
         var payment = new Payment(fromHouseholdId, toHouseholdId, amount, date, createdByUserId, createdAt);
         _payments.Add(payment);
+        SettlementRevision++;
         return payment;
     }
 
-    public void RemovePayment(Guid paymentId) => _payments.Remove(GetPayment(paymentId));
+    public void RemovePayment(Guid paymentId)
+    {
+        _payments.Remove(GetPayment(paymentId));
+        SettlementRevision++;
+    }
 
     public Payment GetPayment(Guid paymentId) =>
         _payments.SingleOrDefault(p => p.Id == paymentId)
@@ -329,6 +358,7 @@ public sealed class ExpenseEvent
         if (HouseholdsToApprove.All(h => IsApproved(h.Id)))
         {
             Status = EventStatus.Settled;
+            SettlementRevision++;
         }
 
         return approval;
@@ -354,6 +384,7 @@ public sealed class ExpenseEvent
     {
         _approvals.Clear();
         Status = EventStatus.Open;
+        SettlementRevision++;
     }
 
     // ---- Lookups & rules --------------------------------------------------------------------

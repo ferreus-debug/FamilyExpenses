@@ -59,6 +59,44 @@ public sealed class ExpenseFormModelTests
     }
 
     [Fact]
+    public void Preview_splits_the_amount_between_households_by_weight_and_excludes_unselected_ones()
+    {
+        var model = NewModel();
+        model.Amount = 100m;
+
+        model.PreviewSplit().ShouldBe([("Familie A", 60m), ("Familie B", 40m)]);
+
+        model.SetParticipant(Bo.Id, false);
+        model.PreviewSplit().ShouldBe([("Familie A", 100m)]);
+    }
+
+    [Fact]
+    public void Preview_uses_settlement_rounding_so_shares_add_up_exactly()
+    {
+        var households = new[] { "A", "B", "C" }
+            .Select(name => new HouseholdDto(Guid.NewGuid(), name, HouseholdKind.Family, 1m,
+                [new ParticipantDto(Guid.NewGuid(), name, ParticipantType.Adult, 1m)], []))
+            .ToList();
+        var model = new ExpenseFormModel(households, Today, households[0].Participants[0].Id) { Amount = 100m };
+
+        model.PreviewSplit().Select(s => s.Share).ShouldBe([33.34m, 33.33m, 33.33m]);
+        model.PreviewSplit().Sum(s => s.Share).ShouldBe(100m);
+    }
+
+    [Fact]
+    public void Preview_is_hidden_for_an_invalid_amount_or_only_zero_weight_people()
+    {
+        var model = NewModel();
+        model.Amount = 10.005m;
+        model.PreviewSplit().ShouldBeEmpty();
+
+        var baby = new ParticipantDto(Guid.NewGuid(), "Lille Ida", ParticipantType.Baby, 0m);
+        var c = new HouseholdDto(Guid.NewGuid(), "Familie C", HouseholdKind.Family, 0m, [baby], []);
+        var babyOnly = new ExpenseFormModel([c], Today, baby.Id) { Amount = 90m };
+        babyOnly.PreviewSplit().ShouldBeEmpty();
+    }
+
+    [Fact]
     public void Toggling_a_household_selects_all_of_it_unless_already_full()
     {
         var model = NewModel();
@@ -157,6 +195,17 @@ public sealed class ExpenseFormModelTests
 
         model.PictureCount.ShouldBe(ExpensePicture.MaxPerExpense);
         model.CanAddPicture.ShouldBeFalse();
+        model.RemainingPictureSlots.ShouldBe(0);
+    }
+
+    [Fact]
+    public void Overly_large_amount_has_a_validation_message_instead_of_breaking_the_preview()
+    {
+        var model = NewModel();
+        model.Amount = 100_000_000_000_000_000_000m;
+
+        model.Validate().ShouldContain("Beløbet er for stort.");
+        model.PreviewSplit().ShouldBeEmpty();
     }
 
     [Fact]

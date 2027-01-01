@@ -24,12 +24,13 @@ public sealed class ExpensePicture
         byte[] image,
         byte[] thumbnail,
         string createdByUserId,
-        DateTimeOffset createdAt)
+        DateTimeOffset createdAt,
+        Guid? id = null)
     {
         Validate(image, MaxImageBytes);
         Validate(thumbnail, MaxThumbnailBytes);
 
-        Id = Guid.NewGuid();
+        Id = id ?? Guid.NewGuid();
         EventId = eventId;
         ExpenseId = expenseId;
         Image = image;

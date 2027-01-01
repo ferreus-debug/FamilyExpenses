@@ -6,7 +6,8 @@
             @if (Receipts.IsAvailable && (Model.CanAddPicture || _readingReceipt))
             {
                 @* Takes the photo, keeps it as a picture on the expense and fills in the fields from it. *@
-                <label class="fe-receipt-scan @(_readingReceipt ? "fe-receipt-scan-busy" : null)" data-testid="scan-receipt">
+                <label class="fe-picker fe-receipt-scan @(_readingReceipt ? "fe-receipt-scan-busy" : null)" data-testid="scan-receipt">
+                    <InputFile OnChange="ScanReceiptAsync" accept="image/*" disabled="@(_readingReceipt || _readingPictures)" aria-label="Udfyld fra kvittering" />
                     @if (_readingReceipt)
                     {
                         <MudProgressCircular Indeterminate="true" Size="Size.Small" />
@@ -16,7 +17,6 @@
                     {
                         <MudIcon Icon="@Icons.Material.Filled.DocumentScanner" />
                         <span>Udfyld fra kvittering</span>
-                        <InputFile OnChange="ScanReceiptAsync" accept="image/*" hidden />
                     }
                 </label>
             }
@@ -25,15 +25,15 @@
                 <MudAlert Severity="_receiptSeverity" Dense="true" data-testid="receipt-message">@_receiptMessage</MudAlert>
             }
             <MudTextField @bind-Value="Model.Description" Label="Hvad var det?" Placeholder="Fx indkøb, sommerhus, is"
-                          MaxLength="200" AutoFocus="true" Immediate="true" />
+                          MaxLength="200" AutoFocus="true" Immediate="true" @ref="_description" />
             <MudStack Row="true" Spacing="2">
                 <MudNumericField T="decimal?" @bind-Value="Model.Amount" Label="Beløb" Adornment="Adornment.End"
-                                 AdornmentText="kr." Min="0" Format="N2" Culture="@Danish" HideSpinButtons="true" />
-                <MudDatePicker @bind-Date="Model.Date" Label="Dato" DateFormat="dd-MM-yyyy" Culture="@Danish" />
+                                 AdornmentText="kr." Min="0" Format="N2" Culture="@Danish" HideSpinButtons="true" Immediate="true" @ref="_amount" />
+                <MudDatePicker @bind-Date="Model.Date" Label="Dato" DateFormat="dd-MM-yyyy" Culture="@Danish" @ref="_date" />
             </MudStack>
 
             <MudSelect T="Guid?" @bind-Value="Model.PaidByParticipantId" Label="Betalt af"
-                       ToStringFunc="@PayerName">
+                       ToStringFunc="@PayerName" @ref="_payer">
                 @foreach (var household in Model.Households)
                 {
                     @foreach (var p in household.Participants)
@@ -81,12 +81,24 @@
                         </div>
                     </div>
                 }
+                @if (Model.PreviewSplit() is { Count: > 0 } shares)
+                {
+                    <section class="fe-split-preview" aria-label="Fordeling af beløbet" aria-live="polite" aria-atomic="true">
+                        <MudText Typo="Typo.subtitle2">Hver husstands andel</MudText>
+                        <dl>
+                            @foreach (var share in shares)
+                            {
+                                <div><dt>@share.Household</dt><dd>@Format.Money(share.Share)</dd></div>
+                            }
+                        </dl>
+                    </section>
+                }
             </div>
 
             <div>
                 <MudText Typo="Typo.subtitle2">Billeder</MudText>
                 <MudText Typo="Typo.caption" Color="Color.Secondary">
-                    Fx kvitteringen. Højst @ExpensePicture.MaxPerExpense billeder.
+                    Fx kvitteringen. @Model.RemainingPictureSlots af @ExpensePicture.MaxPerExpense pladser ledige.
                 </MudText>
                 <div class="fe-pictures mt-2" data-testid="expense-pictures">
                     @foreach (var id in Model.KeptPictureIds)
@@ -105,17 +117,20 @@
                                            OnClick="() => Model.RemovePicture(picture)" aria-label="Fjern billede" />
                         </div>
                     }
-                    @if (_readingPictures)
-                    {
-                        <div class="fe-picture fe-picture-add"><MudProgressCircular Indeterminate="true" Size="Size.Small" /></div>
-                    }
-                    else if (Model.CanAddPicture)
+                    @if (Model.CanAddPicture || _readingPictures)
                     {
                         @* No capture attribute: phones offer both the camera and the photo library. *@
-                        <label class="fe-picture fe-picture-add">
-                            <MudIcon Icon="@Icons.Material.Filled.AddAPhoto" />
-                            <span>Tilføj</span>
-                            <InputFile OnChange="AddPicturesAsync" accept="image/*" multiple hidden />
+                        <label class="fe-picker fe-picture fe-picture-add">
+                            <InputFile OnChange="AddPicturesAsync" accept="image/*" multiple disabled="@(_readingReceipt || _readingPictures)" aria-label="Tilføj billeder" />
+                            @if (_readingPictures)
+                            {
+                                <MudProgressCircular Indeterminate="true" Size="Size.Small" />
+                            }
+                            else
+                            {
+                                <MudIcon Icon="@Icons.Material.Filled.AddAPhoto" />
+                                <span>Tilføj</span>
+                            }
                         </label>
                     }
                 </div>
@@ -125,15 +140,17 @@
                 }
             </div>
 
-            @foreach (var error in _errors)
-            {
-                <MudAlert Severity="Severity.Warning" Dense="true">@error</MudAlert>
-            }
+            <div @ref="_errorSummary" tabindex="-1" class="fe-error-summary">
+                @foreach (var error in _errors)
+                {
+                    <MudAlert Severity="Severity.Warning" Dense="true">@error</MudAlert>
+                }
+            </div>
         </MudStack>
     </DialogContent>
     <DialogActions>
         <MudButton OnClick="() => Dialog.Cancel()">Annullér</MudButton>
-        <MudButton Color="Color.Primary" Variant="Variant.Filled" OnClick="Submit" Disabled="_readingPictures || _readingReceipt">Gem</MudButton>
+        <MudButton Color="Color.Primary" Variant="Variant.Filled" OnClick="SubmitAsync" Disabled="_readingPictures || _readingReceipt">Gem</MudButton>
     </DialogActions>
 </MudDialog>
 
@@ -152,6 +169,11 @@
     private bool _readingReceipt;
     private string? _receiptMessage;
     private Severity _receiptSeverity;
+    private MudTextField<string>? _description;
+    private MudNumericField<decimal?>? _amount;
+    private MudDatePicker? _date;
+    private MudSelect<Guid?>? _payer;
+    private ElementReference _errorSummary;
 
     private string PayerName(Guid? id) =>
         Model.Households.SelectMany(h => h.Participants.Select(p => (p, h)))
@@ -159,17 +181,50 @@
             .Select(x => $"{x.p.Name} ({x.h.Name})")
             .FirstOrDefault() ?? string.Empty;
 
-    private void Submit()
+    private async Task SubmitAsync()
     {
         _errors = Model.Validate();
-        if (_errors.Count == 0)
+        if (_errors.Count > 0)
         {
-            Dialog.Close(DialogResult.Ok(Model));
+            await InvokeAsync(StateHasChanged);
+            if (string.IsNullOrWhiteSpace(Model.Description) && _description is not null)
+            {
+                await _description.FocusAsync();
+            }
+            else if (Model.Amount is not > 0m || decimal.Round(Model.Amount.Value, 2) != Model.Amount.Value || Model.Amount > long.MaxValue / 100m)
+            {
+                if (_amount is not null)
+                {
+                    await _amount.FocusAsync();
+                }
+            }
+            else if (Model.Date is null && _date is not null)
+            {
+                await _date.FocusAsync();
+            }
+            else if (Model.PaidByParticipantId is null && _payer is not null)
+            {
+                await _payer.FocusAsync();
+            }
+            else
+            {
+                await _errorSummary.FocusAsync();
+            }
+
+            return;
         }
+
+        Dialog.Close(DialogResult.Ok(Model));
     }
 
     private async Task AddPicturesAsync(InputFileChangeEventArgs e)
     {
+        if (e.FileCount > Model.RemainingPictureSlots)
+        {
+            _pictureError = $"Du valgte {e.FileCount} billeder, men der er kun plads til {Model.RemainingPictureSlots}. Vælg færre billeder.";
+            return;
+        }
+
         _readingPictures = true;
         _pictureError = null;
         var failed = 0;

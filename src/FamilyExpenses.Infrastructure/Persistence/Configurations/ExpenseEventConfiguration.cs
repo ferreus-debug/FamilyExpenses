@@ -167,3 +167,20 @@ internal sealed class ExpensePictureConfiguration : IEntityTypeConfiguration<Exp
         builder.HasIndex(p => p.EventId);
     }
 }
+
+internal sealed class PendingExpensePictureConfiguration : IEntityTypeConfiguration<PendingExpensePicture>
+{
+    public void Configure(EntityTypeBuilder<PendingExpensePicture> builder)
+    {
+        builder.ToTable("PendingExpensePictures");
+        builder.HasKey(p => p.Id);
+        builder.Property(p => p.Id).ValueGeneratedNever();
+        builder.Property(p => p.CreatedByUserId).HasMaxLength(450).IsRequired();
+        builder.Property(p => p.Kind).HasConversion<string>().HasMaxLength(10);
+        builder.HasOne<Expense>()
+            .WithMany()
+            .HasForeignKey(p => p.ExpenseId)
+            .OnDelete(DeleteBehavior.Cascade);
+        builder.HasIndex(p => new { p.EventId, p.CreatedByUserId });
+    }
+}

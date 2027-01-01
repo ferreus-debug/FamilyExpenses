@@ -1,0 +1,28 @@
+@using FamilyExpenses.Web.Components.UI
+@inherits AppComponentBase
+
+@if (!HasReadContent || _value is null)
+{
+    <PageReadFeedback State="ReadState" OnRetry="ReloadAsync" />
+}
+else
+{
+    @if (ReadState != PageReadState.Ready)
+    {
+        <PageReadFeedback State="ReadState" OnRetry="ReloadAsync" />
+    }
+    <p data-testid="value">@_value</p>
+}
+
+@code {
+    [Parameter, EditorRequired]
+    public Func<Task<string>> Read { get; set; } = default!;
+
+    public PageReadState State => ReadState;
+
+    private string? _value;
+
+    protected override Task OnInitializedAsync() => ReloadAsync();
+
+    public Task ReloadAsync() => LoadPageAsync(Read, value => _value = value);
+}
