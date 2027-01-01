@@ -19,8 +19,43 @@ public interface IExpensePictureRepository
     void Add(ExpensePicture picture);
 
     Task DeleteAsync(Guid pictureId, CancellationToken cancellationToken = default);
+
+    void AddPending(PendingPictureOperation operation);
+
+    Task<PendingPictureOperation?> GetPendingAsync(Guid id, CancellationToken cancellationToken = default);
+
+    Task<IReadOnlyList<PendingPictureOperation>> ListPendingAsync(
+        Guid eventId,
+        string createdByUserId,
+        CancellationToken cancellationToken = default);
+
+    void RemovePending(Guid id);
+
+    Task<int> DeletePendingAsync(
+        Guid eventId,
+        Guid expenseId,
+        string createdByUserId,
+        CancellationToken cancellationToken = default);
 }
 
 public sealed record PictureOwner(Guid EventId, Guid ExpenseId);
 
 public sealed record PictureContent(Guid EventId, byte[] Data);
+
+public enum PendingPictureKind
+{
+    Add,
+    Remove,
+}
+
+/// <summary>A durable attachment operation. Its id and picture id are stable across every retry.</summary>
+public sealed record PendingPictureOperation(
+    Guid Id,
+    Guid EventId,
+    Guid ExpenseId,
+    string CreatedByUserId,
+    PendingPictureKind Kind,
+    Guid PictureId,
+    byte[]? Image,
+    byte[]? Thumbnail,
+    DateTimeOffset CreatedAt);

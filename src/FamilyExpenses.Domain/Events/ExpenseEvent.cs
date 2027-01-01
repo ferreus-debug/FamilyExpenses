@@ -38,6 +38,12 @@ public sealed class ExpenseEvent
 
     public EventStatus Status { get; private set; }
 
+    /// <summary>Changes when a payment or approval cycle invalidates previously displayed transfer suggestions.</summary>
+    public long SettlementRevision { get; private set; }
+
+    /// <summary>Changes on every persisted aggregate mutation; used for optimistic concurrency.</summary>
+    public long Revision { get; private set; }
+
     /// <summary>Every family has approved; who pays whom is final.</summary>
     public bool IsSettled => Status == EventStatus.Settled;
 
@@ -67,6 +73,7 @@ public sealed class ExpenseEvent
     {
         EnsureOpen();
         Name = Guard.Name(name, "Navn på begivenhed");
+        Revision++;
     }
 
     // ---- Households -------------------------------------------------------------------------
@@ -82,6 +89,7 @@ public sealed class ExpenseEvent
         var family = new Household(name, HouseholdKind.Family, NextHouseholdSortOrder());
         EnsureUniqueHouseholdName(family.Name, exceptId: null);
         _households.Add(family);
+        Revision++;
         return family;
     }
 
@@ -91,6 +99,7 @@ public sealed class ExpenseEvent
         var household = GetHousehold(householdId);
         EnsureUniqueHouseholdName(name, exceptId: householdId);
         household.Rename(name);
+        Revision++;
     }
 
     public void RemoveFamily(Guid householdId)
@@ -105,6 +114,7 @@ public sealed class ExpenseEvent
         EnsureNotReferenced(family.Participants, "Familien");
         EnsureNoPayments(family, "Familien");
         _households.Remove(family);
+        Revision++;
     }
 
     /// <summary>
@@ -121,6 +131,7 @@ public sealed class ExpenseEvent
             EnsureExpensesKeepWeight(existing.Participants[0], type);
             existing.Participants[0].Update(name, type);
             existing.Rename(name);
+            Revision++;
             return existing;
         }
 
@@ -128,6 +139,7 @@ public sealed class ExpenseEvent
         EnsureUniqueHouseholdName(household.Name, exceptId: null);
         household.AddParticipant(name, type);
         _households.Add(household);
+        Revision++;
         return household;
     }
 
@@ -138,6 +150,7 @@ public sealed class ExpenseEvent
         EnsureNotReferenced(extra.Participants, "Den ekstra person");
         EnsureNoPayments(extra, "Den ekstra person");
         _households.Remove(extra);
+        Revision++;
     }
 
     // ---- Participants -----------------------------------------------------------------------
@@ -151,7 +164,9 @@ public sealed class ExpenseEvent
             throw new DomainException("Deltagere kan kun tilføjes til en familie.");
         }
 
-        return family.AddParticipant(name, type);
+        var participant = family.AddParticipant(name, type);
+        Revision++;
+        return participant;
     }
 
     public void UpdateParticipant(Guid participantId, string name, ParticipantType type)
@@ -167,6 +182,7 @@ public sealed class ExpenseEvent
 
         EnsureExpensesKeepWeight(participant, type);
         participant.Update(name, type);
+        Revision++;
     }
 
     public void RemoveParticipant(Guid participantId)
@@ -181,6 +197,7 @@ public sealed class ExpenseEvent
 
         EnsureNotReferenced([participant], participant.Name);
         household.RemoveParticipant(participant);
+        Revision++;
     }
 
     // ---- Expenses ---------------------------------------------------------------------------
@@ -203,6 +220,7 @@ public sealed class ExpenseEvent
         var sharedWith = ResolveSharedWith(paidByParticipantId, sharedWithParticipantIds);
         var expense = new Expense(description, amount, date, paidByParticipantId, sharedWith, createdByUserId);
         _expenses.Add(expense);
+        Revision++;
         return expense;
     }
 
@@ -218,12 +236,14 @@ public sealed class ExpenseEvent
         var expense = GetExpense(expenseId);
         var sharedWith = ResolveSharedWith(paidByParticipantId, sharedWithParticipantIds);
         expense.Update(description, amount, date, paidByParticipantId, sharedWith);
+        Revision++;
     }
 
     public void RemoveExpense(Guid expenseId)
     {
         EnsureOpen();
         _expenses.Remove(GetExpense(expenseId));
+        Revision++;
     }
 
     // ---- Pictures ---------------------------------------------------------------------------
@@ -235,7 +255,18 @@ public sealed class ExpenseEvent
         byte[] image,
         byte[] thumbnail,
         string createdByUserId,
-        DateTimeOffset createdAt)
+        DateTimeOffset createdAt) =>
+        CreatePicture(expenseId, existingPictures, image, thumbnail, createdByUserId, createdAt, Guid.NewGuid());
+
+    /// <summary>Creates a picture with a caller-chosen id so a queued upload can be retried without duplicating it.</summary>
+    public ExpensePicture CreatePicture(
+        Guid expenseId,
+        int existingPictures,
+        byte[] image,
+        byte[] thumbnail,
+        string createdByUserId,
+        DateTimeOffset createdAt,
+        Guid pictureId)
     {
         EnsureOpen();
         var expense = GetExpense(expenseId);
@@ -244,11 +275,22 @@ public sealed class ExpenseEvent
             throw new DomainException($"En udgift kan højst have {ExpensePicture.MaxPerExpense} billeder.");
         }
 
-        return new ExpensePicture(Id, expense.Id, image, thumbnail, createdByUserId, createdAt);
+        if (pictureId == Guid.Empty)
+        {
+            throw new ArgumentException("A picture id is required.", nameof(pictureId));
+        }
+
+        var picture = new ExpensePicture(Id, expense.Id, image, thumbnail, createdByUserId, createdAt, pictureId);
+        Revision++;
+        return picture;
     }
 
-    /// <summary>Pictures can't be removed from a settled event either.</summary>
-    public void EnsurePicturesCanChange() => EnsureOpen();
+    /// <summary>Records a pending picture removal so concurrent writers conflict; pictures can't change after closing.</summary>
+    public void EnsurePicturesCanChange()
+    {
+        EnsureOpen();
+        Revision++;
+    }
 
     // ---- Payments ---------------------------------------------------------------------------
     // Only once the amounts are final, i.e. when every household has approved.
@@ -270,10 +312,17 @@ public sealed class ExpenseEvent
         GetHousehold(toHouseholdId);
         var payment = new Payment(fromHouseholdId, toHouseholdId, amount, date, createdByUserId, createdAt);
         _payments.Add(payment);
+        Revision++;
+        SettlementRevision++;
         return payment;
     }
 
-    public void RemovePayment(Guid paymentId) => _payments.Remove(GetPayment(paymentId));
+    public void RemovePayment(Guid paymentId)
+    {
+        _payments.Remove(GetPayment(paymentId));
+        Revision++;
+        SettlementRevision++;
+    }
 
     public Payment GetPayment(Guid paymentId) =>
         _payments.SingleOrDefault(p => p.Id == paymentId)
@@ -296,6 +345,7 @@ public sealed class ExpenseEvent
 
         _approvals.Clear();
         Status = EventStatus.Closed;
+        Revision++;
     }
 
     /// <summary>A household approves the expenses. When the last one does, the amounts become final.</summary>
@@ -326,9 +376,11 @@ public sealed class ExpenseEvent
 
         var approval = new HouseholdApproval(householdId, approvedByUserId, approvedAt);
         _approvals.Add(approval);
+        Revision++;
         if (HouseholdsToApprove.All(h => IsApproved(h.Id)))
         {
             Status = EventStatus.Settled;
+            SettlementRevision++;
         }
 
         return approval;
@@ -345,6 +397,7 @@ public sealed class ExpenseEvent
         var approval = _approvals.SingleOrDefault(a => a.HouseholdId == householdId)
             ?? throw new DomainException("Husstanden har ikke godkendt.");
         _approvals.Remove(approval);
+        Revision++;
     }
 
     public bool IsApproved(Guid householdId) => _approvals.Any(a => a.HouseholdId == householdId);
@@ -354,6 +407,16 @@ public sealed class ExpenseEvent
     {
         _approvals.Clear();
         Status = EventStatus.Open;
+        Revision++;
+        SettlementRevision++;
+    }
+
+    /// <summary>Validates a household for a new login and records the access change on the aggregate.</summary>
+    public Household PrepareMembershipChange(Guid householdId)
+    {
+        var household = GetHousehold(householdId);
+        Revision++;
+        return household;
     }
 
     // ---- Lookups & rules --------------------------------------------------------------------

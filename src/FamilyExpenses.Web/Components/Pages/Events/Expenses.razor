@@ -7,21 +7,28 @@
 
 <PageTitle>Udgifter · @(Details?.Name)</PageTitle>
 
-@if (Details is null)
+@if (!HasReadContent || Details is null || _expenses is null)
 {
-    <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
+    <PageReadFeedback State="ReadState" OnRetry="ReloadAsync" />
 }
 else
 {
+    @if (ReadState != PageReadState.Ready)
+    {
+        <PageReadFeedback State="ReadState" OnRetry="ReloadAsync" />
+    }
     <MudText Typo="Typo.h4" Class="mb-2">@Details.Name</MudText>
     <EventTabs EventId="EventId" Active="expenses" IsAdmin="Details.IsAdmin" />
 
     <MudStack Row="true" AlignItems="AlignItems.Center" Justify="Justify.SpaceBetween" Class="mb-4" Wrap="Wrap.Wrap">
-        <MudText Typo="Typo.h6">I alt: <span data-testid="expenses-total">@Format.Money(_expenses?.Sum(e => e.Amount) ?? 0)</span></MudText>
+        <MudText Typo="Typo.h6">I alt: <span data-testid="expenses-total">@Format.Money(_expenses.Sum(e => e.Amount))</span></MudText>
         @if (!Details.IsLocked)
         {
+            @* On phones the floating button below takes over, within reach of the thumb. *@
             <MudButton Variant="Variant.Filled" Color="Color.Primary" StartIcon="@Icons.Material.Filled.Add"
-                       OnClick="AddAsync" Disabled="!HasParticipants">Tilføj udgift</MudButton>
+                       OnClick="AddAsync" Disabled="!HasParticipants" Class="d-none d-sm-flex">Tilføj udgift</MudButton>
+            <MudFab Color="Color.Secondary" StartIcon="@Icons.Material.Filled.Add" Label="Tilføj udgift"
+                    OnClick="AddAsync" Disabled="!HasParticipants" Class="fe-fab d-flex d-sm-none" />
         }
     </MudStack>
 
@@ -30,8 +37,72 @@ else
         <MudAlert Severity="Severity.Info" Class="mb-4">Tilføj familier og personer under "Husstande", før I registrerer udgifter.</MudAlert>
     }
 
-    <MudTable Items="_expenses" Hover="true" Breakpoint="Breakpoint.Sm" Loading="_expenses is null" Dense="true"
-              Elevation="1">
+    @foreach (var batch in _pendingPictures)
+    {
+        var saving = _savingPictures.Contains(batch.ExpenseId);
+        <div class="mb-4" @key="batch.ExpenseId">
+            <MudText Typo="Typo.body2" role="status">Udgiften “@batch.Description” er gemt.
+                @(saving ? "Gemmer billedændringer …" : $"Billedændringer, der ikke er gemt: {batch.Remaining}.")
+            </MudText>
+            @if (!saving)
+            {
+                <MudButton Color="Color.Primary" OnClick="() => SavePicturesAsync(batch.EventId, batch.ExpenseId)" Disabled="Details.IsLocked">Prøv billeder igen</MudButton>
+                <MudButton OnClick="() => DiscardPicturesAsync(batch)">Se bort fra billedændringer</MudButton>
+            }
+        </div>
+    }
+
+    @* Phones: one compact row per expense, tap to edit. Wider screens: the table. *@
+    <div class="d-sm-none">
+        @if (_expenses.Count == 0)
+        {
+            <EmptyState Image="img/empty-expenses.webp" Title="Ingen udgifter endnu">
+                Tryk "Tilføj udgift", når nogen har lagt ud – fx for indkøb, benzin eller sommerhuset.
+            </EmptyState>
+        }
+        else
+        {
+            <MudPaper Outlined="true" Class="fe-expense-list">
+                @foreach (var e in _expenses)
+                {
+                    var canEdit = CanEditExpense(e);
+                    <div class="@($"fe-expense {(canEdit ? "fe-expense-editable" : null)}")" data-testid="expense-row"
+                         @onclick="() => canEdit ? EditAsync(e) : Task.CompletedTask">
+                        <div class="fe-expense-main">
+                            <span class="fe-expense-title">@e.Description</span>
+                            <span class="fe-expense-amount">@Format.Money(e.Amount)</span>
+                        </div>
+                        <div class="fe-expense-meta">
+                            @Format.Date(e.Date) · @e.PaidByName (@e.PaidByHouseholdName)
+                        </div>
+                        <div class="fe-expense-meta">Deles mellem @e.SharedWithSummary</div>
+                        @if (e.PictureIds.Count > 0 || canEdit)
+                        {
+                            <div class="fe-expense-actions" @onclick:stopPropagation="true">
+                                @if (e.PictureIds.Count > 0)
+                                {
+                                    <MudButton Size="Size.Small" Variant="Variant.Text" Color="Color.Primary"
+                                               StartIcon="@Icons.Material.Filled.PhotoCamera" OnClick="() => ShowPicturesAsync(e)"
+                                               aria-label="@($"Vis billeder af {e.Description}")">@e.PictureIds.Count</MudButton>
+                                }
+                                <MudSpacer />
+                                @if (canEdit)
+                                {
+                                    <MudIconButton Size="Size.Small" Icon="@Icons.Material.Filled.Edit" OnClick="() => EditAsync(e)"
+                                                   aria-label="@($"Ret {e.Description}")" />
+                                    <MudIconButton Size="Size.Small" Icon="@Icons.Material.Filled.Delete" Color="Color.Error"
+                                                   OnClick="() => RemoveAsync(e)" aria-label="@($"Slet {e.Description}")" />
+                                }
+                            </div>
+                        }
+                    </div>
+                }
+            </MudPaper>
+        }
+    </div>
+
+    <MudTable Items="_expenses" Hover="true" Breakpoint="Breakpoint.Sm" Dense="true"
+              Elevation="1" Class="d-none d-sm-block">
         <HeaderContent>
             <MudTh>Dato</MudTh>
             <MudTh>Beskrivelse</MudTh>
@@ -58,7 +129,7 @@ else
             <MudTd DataLabel="Betalt af">@context.PaidByName <MudText Typo="Typo.caption" Inline="true">(@context.PaidByHouseholdName)</MudText></MudTd>
             <MudTd DataLabel="Deles mellem">@context.SharedWithSummary</MudTd>
             <MudTd Style="white-space:nowrap">
-                @if (context.CanEdit && !Details.IsLocked)
+                @if (CanEditExpense(context))
                 {
                     <MudIconButton Size="Size.Small" Icon="@Icons.Material.Filled.Edit" OnClick="() => EditAsync(context)"
                                    aria-label="@($"Ret {context.Description}")" />
@@ -80,55 +151,93 @@ else
     private Task<AuthenticationState> AuthState { get; set; } = default!;
 
     private IReadOnlyList<ExpenseDto>? _expenses;
+    private List<PendingPictureBatchDto> _pendingPictures = [];
+    private readonly HashSet<Guid> _savingPictures = [];
 
     private bool HasParticipants => Details?.Households.Any(h => h.Participants.Count > 0) == true;
 
-    protected override async Task ReloadAsync()
-    {
-        await base.ReloadAsync();
-        if (Details is not null)
-        {
-            _expenses = await LoadAsync(() => ExpenseService.ListAsync(EventId)) ?? [];
-        }
-    }
+    protected override Task ReloadAsync() =>
+        LoadEventPageAsync(
+            async details => (Expenses: await ExpenseService.ListAsync(details.Id), Pending: await PictureService.ListPendingAsync(details.Id)),
+            result =>
+            {
+                _expenses = result.Expenses;
+                _pendingPictures = [.. result.Pending];
+            });
 
     private async Task AddAsync()
     {
+        var eventId = EventId;
         var today = DateOnly.FromDateTime(Time.GetLocalNow().DateTime);
         var myself = await GuessMyselfAsync();
         var model = new ExpenseFormModel(Details!.Households, today, myself);
-        if (await ShowDialogAsync("Tilføj udgift", model)
-            && await RunAsync(async () => await SavePicturesAsync(await ExpenseService.AddAsync(EventId, model.ToInput()), model), "Udgiften er gemt."))
+        Guid expenseId = default;
+        if (await ShowDialogAsync("Tilføj udgift", model) && eventId == EventId
+            && await RunAsync(async () => expenseId = await ExpenseService.AddWithPicturesAsync(eventId, model.ToInput(), Attachments(model)), "Udgiften er gemt."))
         {
-            await ReloadAsync();
+            await AfterExpenseSavedAsync(eventId, expenseId, model.PictureCount > 0);
         }
     }
 
     private async Task EditAsync(ExpenseDto expense)
     {
+        var eventId = EventId;
         var model = ExpenseFormModel.ForEdit(Details!.Households, expense);
-        if (await ShowDialogAsync("Ret udgift", model)
-            && await RunAsync(async () =>
-            {
-                await ExpenseService.UpdateAsync(EventId, expense.Id, model.ToInput());
-                await SavePicturesAsync(expense.Id, model);
-            }, "Udgiften er opdateret."))
+        if (await ShowDialogAsync("Ret udgift", model) && eventId == EventId
+            && await RunAsync(async () => await ExpenseService.UpdateWithPicturesAsync(eventId, expense.Id, model.ToInput(), Attachments(model)), "Udgiften er opdateret."))
         {
-            await ReloadAsync();
+            await AfterExpenseSavedAsync(eventId, expense.Id, model.RemovedPictureIds.Count > 0 || model.NewPictures.Count > 0);
         }
     }
 
-    // Pictures are saved one by one after the expense itself, so a failing picture never loses the expense.
-    private async Task SavePicturesAsync(Guid expenseId, ExpenseFormModel model)
+    private bool CanEditExpense(ExpenseDto expense) => expense.CanEdit && Details?.IsLocked == false
+        && !_pendingPictures.Any(b => b.ExpenseId == expense.Id)
+        && !_savingPictures.Contains(expense.Id);
+
+    private static ExpenseAttachmentChanges Attachments(ExpenseFormModel model) => new(
+        [.. model.RemovedPictureIds],
+        [.. model.NewPictures.Select(p => new NewPictureData(p.Image, p.Thumbnail))]);
+
+    private async Task AfterExpenseSavedAsync(Guid eventId, Guid expenseId, bool hasAttachments)
     {
-        foreach (var pictureId in model.RemovedPictureIds)
+        if (eventId == EventId)
         {
-            await PictureService.RemoveAsync(EventId, pictureId);
+            await ReloadAsync();
         }
 
-        foreach (var picture in model.NewPictures)
+        if (hasAttachments)
         {
-            await PictureService.AddAsync(EventId, expenseId, picture.Image, picture.Thumbnail);
+            await SavePicturesAsync(eventId, expenseId);
+        }
+    }
+
+    private async Task SavePicturesAsync(Guid eventId, Guid expenseId)
+    {
+        if (!_savingPictures.Add(expenseId))
+        {
+            return;
+        }
+
+        try
+        {
+            await RunAsync(() => PictureService.ProcessPendingAsync(eventId, expenseId));
+            if (eventId == EventId)
+            {
+                await ReloadAsync();
+            }
+        }
+        finally
+        {
+            _savingPictures.Remove(expenseId);
+        }
+    }
+
+    private async Task DiscardPicturesAsync(PendingPictureBatchDto batch)
+    {
+        if (await RunAsync(() => PictureService.DiscardPendingAsync(batch.EventId, batch.ExpenseId))
+            && batch.EventId == EventId)
+        {
+            await ReloadAsync();
         }
     }
 

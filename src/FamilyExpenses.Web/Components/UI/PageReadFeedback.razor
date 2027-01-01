@@ -1,0 +1,29 @@
+@if (State is PageReadState.Loading or PageReadState.Refreshing)
+{
+    <MudProgressLinear Indeterminate="true" Color="Color.Primary"
+                       aria-label="@(State == PageReadState.Refreshing ? "Opdaterer" : "Indlæser")" />
+}
+else if (State == PageReadState.Unavailable)
+{
+    <MudAlert Severity="Severity.Info">
+        Siden findes ikke, eller du har ikke adgang.
+        <MudButton Href="/">Tilbage til mine begivenheder</MudButton>
+    </MudAlert>
+}
+else if (State is PageReadState.Failed or PageReadState.RefreshFailed)
+{
+    <MudAlert Severity="Severity.Error">
+        @(State == PageReadState.RefreshFailed
+            ? "De seneste oplysninger kunne ikke hentes. De viste tal kan være forældede."
+            : "Oplysningerne kunne ikke hentes.")
+        <MudButton OnClick="OnRetry">Prøv igen</MudButton>
+    </MudAlert>
+}
+
+@code {
+    [Parameter, EditorRequired]
+    public PageReadState State { get; set; }
+
+    [Parameter, EditorRequired]
+    public EventCallback OnRetry { get; set; }
+}

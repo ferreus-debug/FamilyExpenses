@@ -1,6 +1,8 @@
 using FamilyExpenses.Application.Events;
 using FamilyExpenses.Application.Expenses;
+using FamilyExpenses.Domain.Common;
 using FamilyExpenses.Domain.Events;
+using FamilyExpenses.Domain.Settlements;
 
 namespace FamilyExpenses.Web.Components.UI;
 
@@ -43,6 +45,25 @@ public sealed class ExpenseFormModel
     /// <summary>Total weight of the selected people, e.g. 7,5.</summary>
     public decimal SelectedWeight => AllParticipants.Where(p => _selected.Contains(p.Id)).Sum(p => p.Weight);
 
+    internal IReadOnlyList<(string Household, decimal Share)> PreviewSplit()
+    {
+        if (Amount is not { } amount || amount <= 0m || amount > long.MaxValue / 100m || decimal.Round(amount, 2) != amount)
+        {
+            return [];
+        }
+
+        // The details service returns households in event sort order, the tie-break for leftover øre.
+        var selected = Households.Where(h => h.Participants.Any(p => IsSelected(p.Id))).ToList();
+        var weights = selected.Select(h => (h.Id, Weight: h.Participants.Where(p => IsSelected(p.Id)).Sum(p => p.Weight))).ToList();
+        if (!weights.Any(h => h.Weight > 0m))
+        {
+            return [];
+        }
+
+        var shares = SettlementCalculator.SplitExpense(new Money(amount), weights);
+        return selected.Select(h => (h.Name, shares[h.Id].Amount)).ToList();
+    }
+
     /// <summary>Pictures already saved on the expense that stay.</summary>
     public IEnumerable<Guid> KeptPictureIds => _existingPictureIds.Where(id => !_removedPictureIds.Contains(id));
 
@@ -53,6 +74,8 @@ public sealed class ExpenseFormModel
     public IReadOnlyList<NewPicture> NewPictures => _newPictures;
 
     public int PictureCount => KeptPictureIds.Count() + _newPictures.Count;
+
+    internal int RemainingPictureSlots => ExpensePicture.MaxPerExpense - PictureCount;
 
     public bool CanAddPicture => PictureCount < ExpensePicture.MaxPerExpense;
 
@@ -174,6 +197,10 @@ public sealed class ExpenseFormModel
         else if (decimal.Round(Amount.Value, 2) != Amount.Value)
         {
             errors.Add("Beløb må højst have to decimaler.");
+        }
+        else if (Amount > long.MaxValue / 100m)
+        {
+            errors.Add("Beløbet er for stort.");
         }
 
         if (Date is null)

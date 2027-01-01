@@ -1,4 +1,5 @@
 using FamilyExpenses.Application.Abstractions;
+using FamilyExpenses.Domain.Common;
 using FamilyExpenses.Infrastructure.Persistence.Repositories;
 using Microsoft.EntityFrameworkCore;
 
@@ -14,7 +15,26 @@ internal sealed class UnitOfWork(AppDbContext db) : IUnitOfWork
 
     public IExpensePictureRepository Pictures { get; } = new ExpensePictureRepository(db);
 
-    public Task SaveChangesAsync(CancellationToken cancellationToken = default) => db.SaveChangesAsync(cancellationToken);
+    public async Task SaveChangesAsync(CancellationToken cancellationToken = default)
+    {
+        if (!await TrySaveChangesAsync(cancellationToken))
+        {
+            throw new DomainException("Begivenheden blev ændret imens. Genindlæs og prøv igen.");
+        }
+    }
+
+    public async Task<bool> TrySaveChangesAsync(CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            await db.SaveChangesAsync(cancellationToken);
+            return true;
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            return false;
+        }
+    }
 
     public ValueTask DisposeAsync() => db.DisposeAsync();
 }

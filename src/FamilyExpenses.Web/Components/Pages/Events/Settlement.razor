@@ -6,12 +6,16 @@
 
 <PageTitle>Afregning · @(Details?.Name)</PageTitle>
 
-@if (Details is null || _settlement is null)
+@if (!HasReadContent || Details is null || _settlement is null)
 {
-    <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
+    <PageReadFeedback State="ReadState" OnRetry="ReloadAsync" />
 }
 else
 {
+    @if (ReadState != PageReadState.Ready)
+    {
+        <PageReadFeedback State="ReadState" OnRetry="ReloadAsync" />
+    }
     <MudText Typo="Typo.h4" Class="mb-2">@Details.Name</MudText>
     <EventTabs EventId="EventId" Active="settlement" IsAdmin="Details.IsAdmin" />
 
@@ -26,21 +30,15 @@ else
         </MudButton>
     }
 
-    <SettlementSummary Settlement="_settlement" MyHouseholdId="Details.MyHouseholdId"
+    <SettlementSummary Settlement="_settlement" MyHouseholdId="Details.MyHouseholdId" CanChange="@(ReadState == PageReadState.Ready)"
                        OnMarkPaid="MarkPaidAsync" OnRemovePayment="RemovePaymentAsync" OnShowBreakdown="ShowBreakdownAsync" />
 }
 
 @code {
     private SettlementDto? _settlement;
 
-    protected override async Task ReloadAsync()
-    {
-        await base.ReloadAsync();
-        if (Details is not null)
-        {
-            _settlement = await LoadAsync(() => SettlementService.GetAsync(EventId));
-        }
-    }
+    protected override Task ReloadAsync() =>
+        LoadEventPageAsync(details => SettlementService.GetAsync(details.Id), settlement => _settlement = settlement);
 
     private async Task CloseAsync()
     {
@@ -88,11 +86,16 @@ else
     {
         if (await ConfirmAsync("Markér som betalt",
                 $"Har {transfer.FromName} betalt {Format.Money(transfer.Amount)} til {transfer.ToName}?",
-                "Ja, det er betalt") == true
-            && await RunAsync(
-                () => SettlementService.RecordPaymentAsync(EventId, transfer.FromHouseholdId, transfer.ToHouseholdId, transfer.Amount),
-                "Betalingen er registreret."))
+                "Ja, det er betalt") != true)
         {
+            return;
+        }
+
+        var recorded = false;
+        if (await RunAsync(async () => recorded = await SettlementService.ConfirmTransferAsync(EventId, transfer)))
+        {
+            Snackbar.Add(recorded ? "Betalingen er registreret." : "Afregningen er ændret. Ingen ny betaling er registreret.",
+                recorded ? Severity.Success : Severity.Info);
             await ReloadAsync();
         }
     }

@@ -15,6 +15,13 @@ public interface IUnitOfWork : IAsyncDisposable
     IExpensePictureRepository Pictures { get; }
 
     Task SaveChangesAsync(CancellationToken cancellationToken = default);
+
+    /// <summary>Commits the unit of work atomically; returns false if another writer changed its concurrency token.</summary>
+    async Task<bool> TrySaveChangesAsync(CancellationToken cancellationToken = default)
+    {
+        await SaveChangesAsync(cancellationToken);
+        return true;
+    }
 }
 
 public interface IUnitOfWorkFactory

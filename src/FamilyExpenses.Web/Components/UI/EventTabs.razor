@@ -1,14 +1,17 @@
-@* Navigation between the pages of one event. *@
-<MudPaper Class="d-flex flex-wrap gap-1 pa-1 mb-4" Elevation="0" Outlined="true">
-    @foreach (var tab in Tabs)
-    {
-        <MudButton Href="@tab.Href"
-                   Variant="@(tab.Key == Active ? Variant.Filled : Variant.Text)"
-                   Color="Color.Primary"
-                   StartIcon="@tab.Icon"
-                   Size="Size.Small">@tab.Title</MudButton>
-    }
-</MudPaper>
+@* Navigation between the pages of one event. On phones it is a bar fixed to the bottom of the screen (see app.css). *@
+<nav class="fe-tabs mb-4" aria-label="Begivenhed">
+    <MudPaper Class="fe-tabs-bar d-flex flex-wrap gap-1 pa-1" Elevation="0" Outlined="true">
+        @foreach (var tab in Tabs)
+        {
+            <MudButton Href="@tab.Href"
+                       Variant="@(tab.Key == Active ? Variant.Filled : Variant.Text)"
+                       Color="Color.Primary"
+                       StartIcon="@tab.Icon"
+                       Size="Size.Small"
+                       aria-current="@(tab.Key == Active ? "page" : null)">@tab.Title</MudButton>
+        }
+    </MudPaper>
+</nav>
 
 @code {
     [Parameter, EditorRequired]

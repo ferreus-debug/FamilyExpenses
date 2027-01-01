@@ -68,6 +68,63 @@ public sealed class SettlementServiceTests : ServiceTestBase
     }
 
     [Fact]
+    public async Task Two_households_confirming_the_same_suggestion_record_one_payment()
+    {
+        await AddPlanExpensesAsync();
+        await SettleAsync();
+        App.LogInAs(S.BoUser);
+        var senderView = (await App.Settlements.GetAsync(S.EventId)).Transfers.Single(t => t.ToHouseholdId == S.C);
+        App.LogInAs(S.CarlaUser);
+        var recipientView = (await App.Settlements.GetAsync(S.EventId)).Transfers.Single(t => t.ToHouseholdId == S.C);
+
+        (await App.Settlements.ConfirmTransferAsync(S.EventId, recipientView)).ShouldBeTrue();
+        App.LogInAs(S.BoUser);
+        (await App.Settlements.ConfirmTransferAsync(S.EventId, senderView)).ShouldBeFalse();
+
+        var after = await App.Settlements.GetAsync(S.EventId);
+        after.Payments.Select(p => (p.FromHouseholdId, p.ToHouseholdId, p.Amount)).ShouldBe([(S.B, S.C, 550m)]);
+        after.Balances.Single(h => h.HouseholdId == S.C).Balance.ShouldBe(0m);
+
+        // Undo restores the balance, not the validity of an old confirmation button.
+        await App.Settlements.RemovePaymentAsync(S.EventId, after.Payments.Single().Id);
+        (await App.Settlements.ConfirmTransferAsync(S.EventId, senderView)).ShouldBeFalse();
+        var fresh = (await App.Settlements.GetAsync(S.EventId)).Transfers.Single(t => t.ToHouseholdId == S.C);
+        (await App.Settlements.ConfirmTransferAsync(S.EventId, fresh)).ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task Confirmation_checks_the_actual_transfer_and_current_membership()
+    {
+        await AddPlanExpensesAsync();
+        var preliminary = (await App.Settlements.GetAsync(S.EventId)).Transfers.Single(t => t.ToHouseholdId == S.C);
+        (await App.Settlements.ConfirmTransferAsync(S.EventId, preliminary)).ShouldBeFalse();
+        await SettleAsync();
+        (await App.Settlements.ConfirmTransferAsync(S.EventId, preliminary)).ShouldBeFalse();
+
+        var suggestion = (await App.Settlements.GetAsync(S.EventId)).Transfers.Single(t => t.FromHouseholdId == S.X);
+        (await App.Settlements.ConfirmTransferAsync(S.EventId, suggestion with { Amount = 0.01m })).ShouldBeFalse();
+        App.LogInAs(S.BoUser);
+        await Should.ThrowAsync<ForbiddenException>(() => App.Settlements.ConfirmTransferAsync(S.EventId, suggestion));
+        (await App.Settlements.GetAsync(S.EventId)).Payments.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task Reopening_the_event_invalidates_previously_displayed_confirmations()
+    {
+        await AddPlanExpensesAsync();
+        await SettleAsync();
+        var old = (await App.Settlements.GetAsync(S.EventId)).Transfers.Single(t => t.ToHouseholdId == S.C);
+        await App.Events.ReopenAsync(S.EventId);
+        await SettleAsync();
+
+        var current = (await App.Settlements.GetAsync(S.EventId)).Transfers.Single(t => t.ToHouseholdId == S.C);
+        current.SettlementRevision.ShouldBeGreaterThan(old.SettlementRevision);
+        (await App.Settlements.ConfirmTransferAsync(S.EventId, old)).ShouldBeFalse();
+        (await App.Settlements.ConfirmTransferAsync(S.EventId, current)).ShouldBeTrue();
+        (await App.Settlements.GetAsync(S.EventId)).Payments.ShouldHaveSingleItem();
+    }
+
+    [Fact]
     public async Task Only_the_two_households_or_the_admin_handle_a_payment()
     {
         await AddPlanExpensesAsync();

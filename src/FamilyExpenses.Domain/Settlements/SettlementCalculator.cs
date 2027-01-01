@@ -69,6 +69,16 @@ public static class SettlementCalculator
         return new Settlement(balances, MinimizeTransfers(balances, order));
     }
 
+    /// <summary>Splits one expense using the same rounding as the settlement. Supply selected households in event sort order.</summary>
+    public static IReadOnlyDictionary<Guid, Money> SplitExpense(
+        Money amount, IReadOnlyList<(Guid HouseholdId, decimal Weight)> households)
+    {
+        ArgumentNullException.ThrowIfNull(households);
+        ArgumentOutOfRangeException.ThrowIfNegative(amount.Amount);
+        var order = households.Select((h, i) => (h.HouseholdId, Index: i)).ToDictionary(h => h.HouseholdId, h => h.Index);
+        return Allocate(amount.MinorUnits, households, order).ToDictionary(s => s.HouseholdId, s => Money.FromMinorUnits(s.MinorUnits));
+    }
+
     /// <summary>
     /// Splits <paramref name="amount"/> proportionally to the weights. Each share is rounded down to whole
     /// øre and the leftover øre go to the largest remainders (ties: household order), so the sum is exact

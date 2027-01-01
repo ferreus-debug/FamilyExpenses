@@ -146,7 +146,7 @@ public sealed class EventService(
     {
         await using var uow = uowFactory.Create();
         var (expenseEvent, member) = await uow.LoadForAdminAsync(currentUser, eventId, cancellationToken);
-        expenseEvent.GetHousehold(householdId);
+        expenseEvent.PrepareMembershipChange(householdId);
         member.AssignHousehold(householdId);
         await uow.SaveChangesAsync(cancellationToken);
     }

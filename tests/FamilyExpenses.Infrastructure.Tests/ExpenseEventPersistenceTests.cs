@@ -78,6 +78,75 @@ public sealed class ExpenseEventPersistenceTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Two_writers_with_the_same_revision_cannot_both_commit_a_payment()
+    {
+        var (expenseEvent, anna, bo, _) = CreateEvent();
+        var now = new DateTimeOffset(2026, 7, 2, 10, 0, 0, TimeSpan.Zero);
+        expenseEvent.AddExpense("Mad", new Money(100), Today, anna.Id, [bo.Id], "u1");
+        expenseEvent.Close();
+        foreach (var household in expenseEvent.HouseholdsToApprove)
+        {
+            expenseEvent.Approve(household.Id, "u1", now);
+        }
+
+        await SaveNewAsync(expenseEvent);
+        await using var first = _db.UnitOfWork.Create();
+        await using var second = _db.UnitOfWork.Create();
+        foreach (var writer in new[] { first, second })
+        {
+            var snapshot = (await writer.Events.GetAsync(expenseEvent.Id)).ShouldNotBeNull();
+            snapshot.RecordPayment(bo.HouseholdId, anna.HouseholdId, new Money(100), Today, "u2", now);
+        }
+
+        (await first.TrySaveChangesAsync()).ShouldBeTrue();
+        (await second.TrySaveChangesAsync()).ShouldBeFalse();
+        var committed = await LoadAsync(expenseEvent.Id);
+        committed.Payments.ShouldHaveSingleItem().Amount.ShouldBe(new Money(100));
+        committed.CalculateSettlement().Transfers.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task Removing_a_participant_cannot_race_with_an_expense_that_references_them()
+    {
+        var (expenseEvent, anna, bo, _) = CreateEvent();
+        await SaveNewAsync(expenseEvent);
+        await using var remover = _db.UnitOfWork.Create();
+        await using var adder = _db.UnitOfWork.Create();
+        var removalSnapshot = (await remover.Events.GetAsync(expenseEvent.Id)).ShouldNotBeNull();
+        var cilius = removalSnapshot.Participants.Single(p => p.Name == "Cilius");
+        removalSnapshot.RemoveParticipant(cilius.Id);
+        var additionSnapshot = (await adder.Events.GetAsync(expenseEvent.Id)).ShouldNotBeNull();
+        additionSnapshot.AddExpense("Mad", new Money(100), Today, anna.Id, [bo.Id, cilius.Id], "u1");
+
+        (await remover.TrySaveChangesAsync()).ShouldBeTrue();
+        (await adder.TrySaveChangesAsync()).ShouldBeFalse();
+        var committed = await LoadAsync(expenseEvent.Id);
+        committed.Participants.ShouldNotContain(p => p.Id == cilius.Id);
+        committed.Expenses.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task Adding_a_picture_cannot_race_with_closing_the_event()
+    {
+        var (expenseEvent, anna, _, _) = CreateEvent();
+        var expense = expenseEvent.AddExpense("Mad", new Money(100), Today, anna.Id, [anna.Id], "u1");
+        await SaveNewAsync(expenseEvent);
+        await using var adding = _db.UnitOfWork.Create();
+        await using var closing = _db.UnitOfWork.Create();
+        var pictureOwner = (await adding.Events.GetAsync(expenseEvent.Id)).ShouldNotBeNull();
+        var picture = pictureOwner.CreatePicture(expense.Id, 0, [0xFF, 0xD8, 0xFF, 1], [0xFF, 0xD8, 0xFF, 2], "u1", DateTimeOffset.UnixEpoch);
+        adding.Pictures.Add(picture);
+        (await closing.Events.GetAsync(expenseEvent.Id)).ShouldNotBeNull().Close();
+
+        (await adding.TrySaveChangesAsync()).ShouldBeTrue();
+        (await closing.TrySaveChangesAsync()).ShouldBeFalse();
+        var committed = await LoadAsync(expenseEvent.Id);
+        committed.Status.ShouldBe(EventStatus.Open);
+        await using var reading = _db.UnitOfWork.Create();
+        (await reading.Pictures.GetOwnerAsync(picture.Id)).ShouldNotBeNull().ExpenseId.ShouldBe(expense.Id);
+    }
+
+    [Fact]
     public async Task Changes_to_a_loaded_aggregate_are_saved()
     {
         var (expenseEvent, anna, bo, _) = CreateEvent();

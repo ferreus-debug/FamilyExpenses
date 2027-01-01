@@ -53,6 +53,23 @@ public sealed class ExpenseEventTests
         example.X.Participants[0].Type.ShouldBe(ParticipantType.Adult);
     }
 
+    [Fact]
+    public void Rejected_mutations_do_not_advance_the_concurrency_revision()
+    {
+        var example = CreatePlanExample();
+        example.Event.AddExpense("Mad", Kr(100), Today, example.Anna.Id, [example.Anna.Id], UserId);
+        var before = example.Event.Revision;
+
+        Should.Throw<DomainException>(() => example.Event.RenameHousehold(example.B.Id, example.A.Name));
+        example.Event.Revision.ShouldBe(before);
+        Settle(example.Event);
+        var afterSettle = example.Event.Revision;
+        Should.Throw<DomainException>(() => example.Event.Rename("For sent"));
+
+        example.Event.Revision.ShouldBe(afterSettle);
+        afterSettle.ShouldBeGreaterThan(before);
+    }
+
     [Theory]
     [InlineData("")]
     [InlineData("   ")]

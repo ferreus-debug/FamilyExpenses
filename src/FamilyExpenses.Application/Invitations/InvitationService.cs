@@ -89,6 +89,7 @@ public sealed class InvitationService(
             throw new DomainException("Husstanden i invitationen findes ikke længere.");
         }
 
+        expenseEvent.PrepareMembershipChange(invitation.HouseholdId);
         if (await uow.Members.GetAsync(invitation.EventId, userId, cancellationToken) is not null)
         {
             throw new DomainException("Du er allerede med i denne begivenhed.");

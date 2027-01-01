@@ -45,7 +45,7 @@
                     {
                         <MudChip T="string" Size="Size.Small" Color="Color.Success">I skal modtage</MudChip>
                     }
-                    @if (t.CanMarkPaid && OnMarkPaid.HasDelegate)
+                    @if (CanChange && t.CanMarkPaid && OnMarkPaid.HasDelegate)
                     {
                         <MudButton Size="Size.Small" Variant="Variant.Outlined" Color="Color.Primary"
                                    StartIcon="@Icons.Material.Filled.Check" OnClick="() => OnMarkPaid.InvokeAsync(t)"
@@ -70,7 +70,7 @@
                 </MudText>
                 <MudText Typo="Typo.caption" Color="Color.Secondary">@Format.Date(p.Date) · registreret af @p.CreatedByName</MudText>
                 <MudSpacer />
-                @if (p.CanRemove && OnRemovePayment.HasDelegate)
+                @if (CanChange && p.CanRemove && OnRemovePayment.HasDelegate)
                 {
                     <MudButton Size="Size.Small" Variant="Variant.Text" StartIcon="@Icons.Material.Filled.Undo"
                                OnClick="() => OnRemovePayment.InvokeAsync(p)" data-testid="remove-payment">Fortryd</MudButton>
@@ -149,6 +149,9 @@
 
     [Parameter]
     public Guid? MyHouseholdId { get; set; }
+
+    [Parameter]
+    public bool CanChange { get; set; } = true;
 
     [Parameter]
     public EventCallback<TransferDto> OnMarkPaid { get; set; }

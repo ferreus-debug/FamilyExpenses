@@ -14,7 +14,30 @@ public abstract class EventPageBase : AppComponentBase
 
     protected EventDetails? Details { get; private set; }
 
-    protected override async Task OnParametersSetAsync() => await ReloadAsync();
+    private Guid? _loadedEventId;
 
-    protected virtual async Task ReloadAsync() => Details = await LoadAsync(() => Events.GetAsync(EventId));
+    protected override async Task OnParametersSetAsync()
+    {
+        if (_loadedEventId != EventId)
+        {
+            _loadedEventId = EventId;
+            Details = null;
+            ResetReadState();
+        }
+
+        await ReloadAsync();
+    }
+
+    protected virtual Task ReloadAsync() => LoadPageAsync(() => Events.GetAsync(EventId), details => Details = details);
+
+    protected Task LoadEventPageAsync<T>(Func<EventDetails, Task<T>> read, Action<T> publish) =>
+        LoadPageAsync(async () =>
+        {
+            var details = await Events.GetAsync(EventId);
+            return (details, data: await read(details));
+        }, result =>
+        {
+            Details = result.details;
+            publish(result.data);
+        });
 }

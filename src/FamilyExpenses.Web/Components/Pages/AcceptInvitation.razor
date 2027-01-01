@@ -8,35 +8,42 @@
     <MudPaper Class="fe-account-card" Elevation="2">
         <img src="img/invite.webp" alt="En invitation flyver ud af en kuvert" class="fe-account-image" />
         <div class="pa-6">
-        @if (_loading)
+        @if (!HasReadContent)
         {
-            <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
-        }
-        else if (_preview is null)
-        {
-            <MudAlert Severity="Severity.Error">Linket findes ikke. Spørg efter et nyt.</MudAlert>
-        }
-        else if (!_preview.IsValid)
-        {
-            <MudAlert Severity="Severity.Warning">Linket til @_preview.EventName er allerede brugt eller udløbet. Spørg efter et nyt.</MudAlert>
+            <PageReadFeedback State="ReadState" OnRetry="ReloadAsync" />
         }
         else
         {
-            <MudText Typo="Typo.h5" GutterBottom="true">Du er inviteret</MudText>
-            <MudText Class="mb-4">
-                Til <strong>@_preview.EventName</strong> som en del af <strong>@_preview.HouseholdName</strong>.
-            </MudText>
+            @if (ReadState != PageReadState.Ready)
+            {
+                <PageReadFeedback State="ReadState" OnRetry="ReloadAsync" />
+            }
+            @if (_preview is null)
+            {
+                <MudAlert Severity="Severity.Error">Linket findes ikke. Spørg efter et nyt.</MudAlert>
+            }
+            else if (!_preview.IsValid)
+            {
+                <MudAlert Severity="Severity.Warning">Linket til @_preview.EventName er allerede brugt eller udløbet. Spørg efter et nyt.</MudAlert>
+            }
+            else
+            {
+                <MudText Typo="Typo.h5" GutterBottom="true">Du er inviteret</MudText>
+                <MudText Class="mb-4">
+                    Til <strong>@_preview.EventName</strong> som en del af <strong>@_preview.HouseholdName</strong>.
+                </MudText>
 
-            <AuthorizeView>
-                <Authorized>
-                    <MudButton Variant="Variant.Filled" Color="Color.Primary" FullWidth="true" Disabled="Busy"
-                               OnClick="AcceptAsync">Deltag som @_preview.HouseholdName</MudButton>
-                </Authorized>
-                <NotAuthorized>
-                    @* Same page for new and existing users: Google sign-in creates the account if needed. *@
-                    <MudButton Href="@RegisterHref" Variant="Variant.Filled" Color="Color.Primary" FullWidth="true">Kom med</MudButton>
-                </NotAuthorized>
-            </AuthorizeView>
+                <AuthorizeView>
+                    <Authorized>
+                        <MudButton Variant="Variant.Filled" Color="Color.Primary" FullWidth="true" Disabled="Busy || ReadState != PageReadState.Ready"
+                                   OnClick="AcceptAsync">Deltag som @_preview.HouseholdName</MudButton>
+                    </Authorized>
+                    <NotAuthorized>
+                        @* Same page for new and existing users: Google sign-in creates the account if needed. *@
+                        <MudButton Href="@RegisterHref" Variant="Variant.Filled" Color="Color.Primary" FullWidth="true">Kom med</MudButton>
+                    </NotAuthorized>
+                </AuthorizeView>
+            }
         }
         </div>
     </MudPaper>
@@ -47,15 +54,23 @@
     public string Token { get; set; } = "";
 
     private InvitationPreview? _preview;
-    private bool _loading = true;
+    private string? _loadedToken;
 
     private string RegisterHref => $"Account/Register?invite={Uri.EscapeDataString(Token)}";
 
-    protected override async Task OnParametersSetAsync()
+    protected override Task OnParametersSetAsync()
     {
-        _preview = await LoadAsync(() => Invitations.PreviewAsync(Token));
-        _loading = false;
+        if (_loadedToken != Token)
+        {
+            _loadedToken = Token;
+            _preview = null;
+            ResetReadState();
+        }
+
+        return ReloadAsync();
     }
+
+    private Task ReloadAsync() => LoadPageAsync(() => Invitations.PreviewAsync(Token), preview => _preview = preview);
 
     private async Task AcceptAsync()
     {

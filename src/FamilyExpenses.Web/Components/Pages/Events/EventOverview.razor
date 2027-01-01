@@ -6,12 +6,16 @@
 
 <PageTitle>@(Details?.Name ?? "Begivenhed")</PageTitle>
 
-@if (Details is null)
+@if (!HasReadContent || Details is null)
 {
-    <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
+    <PageReadFeedback State="ReadState" OnRetry="ReloadAsync" />
 }
 else
 {
+    @if (ReadState != PageReadState.Ready)
+    {
+        <PageReadFeedback State="ReadState" OnRetry="ReloadAsync" />
+    }
     <MudStack Row="true" AlignItems="AlignItems.Center" Justify="Justify.SpaceBetween" Class="mb-2" Wrap="Wrap.Wrap">
         <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="1">
             <MudText Typo="Typo.h4">@Details.Name</MudText>
@@ -163,15 +167,9 @@ else
 
     private decimal _total => _expenses?.Sum(e => e.Amount) ?? 0;
 
-    protected override async Task ReloadAsync()
-    {
-        await base.ReloadAsync();
-        if (Details is not null)
-        {
-            _expenses = await LoadAsync(() => Expenses.ListAsync(EventId));
-            _settlement = await LoadAsync(() => Settlements.GetAsync(EventId));
-        }
-    }
+    protected override Task ReloadAsync() => LoadEventPageAsync(
+        async details => (await Expenses.ListAsync(details.Id), await Settlements.GetAsync(details.Id)),
+        result => (_expenses, _settlement) = result);
 
     private async Task RenameAsync()
     {

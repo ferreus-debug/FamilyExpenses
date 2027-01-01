@@ -46,7 +46,10 @@ public sealed record TransferDto(
     Guid ToHouseholdId,
     string ToName,
     decimal Amount,
-    bool CanMarkPaid);
+    bool CanMarkPaid)
+{
+    public long SettlementRevision { get; init; }
+}
 
 public sealed record PaymentDto(
     Guid Id,
