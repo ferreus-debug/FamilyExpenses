@@ -1,3 +1,4 @@
+using FamilyExpenses.Application.Common;
 using FamilyExpenses.Domain.Access;
 using FamilyExpenses.Domain.Common;
 using FamilyExpenses.Domain.Events;
@@ -98,8 +99,8 @@ public sealed class ExpenseEventPersistenceTests : IAsyncLifetime
             snapshot.RecordPayment(bo.HouseholdId, anna.HouseholdId, new Money(100), Today, "u2", now);
         }
 
-        (await first.TrySaveChangesAsync()).ShouldBeTrue();
-        (await second.TrySaveChangesAsync()).ShouldBeFalse();
+        await first.SaveChangesAsync();
+        await Should.ThrowAsync<ConcurrencyConflictException>(() => second.SaveChangesAsync());
         var committed = await LoadAsync(expenseEvent.Id);
         committed.Payments.ShouldHaveSingleItem().Amount.ShouldBe(new Money(100));
         committed.CalculateSettlement().Transfers.ShouldBeEmpty();
@@ -118,8 +119,8 @@ public sealed class ExpenseEventPersistenceTests : IAsyncLifetime
         var additionSnapshot = (await adder.Events.GetAsync(expenseEvent.Id)).ShouldNotBeNull();
         additionSnapshot.AddExpense("Mad", new Money(100), Today, anna.Id, [bo.Id, cilius.Id], "u1");
 
-        (await remover.TrySaveChangesAsync()).ShouldBeTrue();
-        (await adder.TrySaveChangesAsync()).ShouldBeFalse();
+        await remover.SaveChangesAsync();
+        await Should.ThrowAsync<ConcurrencyConflictException>(() => adder.SaveChangesAsync());
         var committed = await LoadAsync(expenseEvent.Id);
         committed.Participants.ShouldNotContain(p => p.Id == cilius.Id);
         committed.Expenses.ShouldBeEmpty();
@@ -138,8 +139,8 @@ public sealed class ExpenseEventPersistenceTests : IAsyncLifetime
         adding.Pictures.Add(picture);
         (await closing.Events.GetAsync(expenseEvent.Id)).ShouldNotBeNull().Close();
 
-        (await adding.TrySaveChangesAsync()).ShouldBeTrue();
-        (await closing.TrySaveChangesAsync()).ShouldBeFalse();
+        await adding.SaveChangesAsync();
+        await Should.ThrowAsync<ConcurrencyConflictException>(() => closing.SaveChangesAsync());
         var committed = await LoadAsync(expenseEvent.Id);
         committed.Status.ShouldBe(EventStatus.Open);
         await using var reading = _db.UnitOfWork.Create();

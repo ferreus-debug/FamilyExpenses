@@ -16,6 +16,8 @@ public abstract class EventPageBase : AppComponentBase
 
     private Guid? _loadedEventId;
 
+    protected override Task OnConcurrencyConflictAsync() => ReloadAsync();
+
     protected override async Task OnParametersSetAsync()
     {
         if (_loadedEventId != EventId)
